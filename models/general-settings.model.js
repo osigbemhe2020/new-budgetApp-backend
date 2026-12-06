@@ -25,9 +25,9 @@ class GeneralSettings {
     }
 
     // get settings for a user
-    static async findByUserId(userId) {
-        const [rows] = await pool.execute(
-            'SELECT * FROM general_settings WHERE userId = ?',
+    static async findByUserId(userId, executor = pool, forUpdate = false) {
+        const [rows] = await executor.execute(
+            `SELECT * FROM general_settings WHERE userId = ?${forUpdate ? ' FOR UPDATE' : ''}`,
             [userId]
         );
         return rows[0] || null;
@@ -90,8 +90,8 @@ class GeneralSettings {
     );
     return result.affectedRows > 0;
 }
-static async updateCycleStartDaySilent(userId, cycle_start_day) {
-    const [result] = await pool.execute(
+static async updateCycleStartDaySilent(userId, cycle_start_day, executor = pool) {
+    const [result] = await executor.execute(
         'UPDATE general_settings SET cycle_start_day = ? WHERE userId = ?',
         [cycle_start_day, userId]
     );

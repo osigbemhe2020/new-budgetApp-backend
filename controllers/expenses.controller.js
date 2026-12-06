@@ -5,13 +5,7 @@ const Debt = require('../models/debts.model');
 const Month = require('../models/month.model');
 const Savings = require('../models/savings.model');
 const SavingsSettings = require('../models/savings-settings.model');
-const GeneralSettings = require('../models/general-settings.model');
 const { getOrCreateActiveMonth } = require('../services/month.service');
-const {
-    calculateDefaultReleaseDate,
-    validateReleaseDate,
-    getValidReleaseDateRange
-} = require('../helpers/releaseDateHelper');
 const { checkDebtEligibility, getCurrentInterestRate } = require('../helpers/debtEligibility');
 
 
@@ -20,7 +14,7 @@ const { checkDebtEligibility, getCurrentInterestRate } = require('../helpers/deb
 // -----------------------------------------------
 const createExpense = async (req, res) => {
     try {
-        const { expense_name, amount, category, release_date } = req.body;
+        const { expense_name, amount, category } = req.body;
         const userId = req.user.id;
 
         if (!expense_name || amount == null) {
@@ -43,68 +37,32 @@ const createExpense = async (req, res) => {
             });
         }
 
-        // get user settings for buffer_days
-        const settings = await GeneralSettings.findByUserId(userId);
-        const bufferDays = settings?.expense_release_buffer_days || 3;
-
-        // resolve release_date
-        let finalReleaseDate;
-
-        if (release_date) {
-            // user provided a date — validate it
-            const validation = validateReleaseDate(release_date, activeMonth.cycle_end_date);
-            if (!validation.valid) {
-                return res.status(400).json({ message: validation.message });
-            }
-            finalReleaseDate = release_date;
-        } else {
-            // calculate default
-            const defaultDate = calculateDefaultReleaseDate(bufferDays, activeMonth.cycle_end_date);
-
-            if (!defaultDate) {
-                // default falls outside cycle — soft warning, no creation
-                const validRange = getValidReleaseDateRange(activeMonth.cycle_end_date);
-                return res.status(200).json({
-                    success: false,
-                    warning: `Not enough days left in this cycle for the default ${bufferDays}-day release window.`,
-                    valid_range: validRange,
-                    message: validRange
-                        ? `Please set a release_date between ${validRange.earliest} and ${validRange.latest}`
-                        : "There are no valid release dates left in this cycle. Wait for the next cycle to add this expense."
-                });
-            }
-
-            finalReleaseDate = defaultDate;
-        }
-
         // get current balance
         const currentBalance = Number(activeMonth.balance) || 0;
 
         // check if expense exceeds balance → becomes a debt
-
-            if (amount > currentBalance) {
-                // ✅ check if debt feature is unlocked
-                const eligibility = await checkDebtEligibility(userId);
-                if (!eligibility.eligible) {
-                    return res.status(403).json({
-                        message: eligibility.message,
-                        active_cycles: eligibility.active_cycles,
-                        cycles_remaining: eligibility.cycles_remaining
-                    });
-                }
-
-                const debt_amount = amount - currentBalance;
-
-                // ✅ get current interest rate from credit score
-                const interest_rate = await getCurrentInterestRate(userId);
-
-                const debt = await Debt.create({
-                    userId,
-                    monthId: activeMonth.id,
-                    debt_amount,
-                    interest_rate  // ← now dynamic, not hardcoded 15%
+        if (amount > currentBalance) {
+            // ✅ check if debt feature is unlocked
+            const eligibility = await checkDebtEligibility(userId);
+            if (!eligibility.eligible) {
+                return res.status(403).json({
+                    message: eligibility.message,
+                    active_cycles: eligibility.active_cycles,
+                    cycles_remaining: eligibility.cycles_remaining
                 });
-            
+            }
+
+            const debt_amount = amount - currentBalance;
+
+            // ✅ get current interest rate from credit score
+            const interest_rate = await getCurrentInterestRate(userId);
+
+            const debt = await Debt.create({
+                userId,
+                monthId: activeMonth.id,
+                debt_amount,
+                interest_rate
+            });
 
             // if there was some balance left, record that portion as normal expense
             if (currentBalance > 0) {
@@ -113,8 +71,7 @@ const createExpense = async (req, res) => {
                     monthId: activeMonth.id,
                     expense_name,
                     amount: currentBalance,
-                    category: category || null,
-                    release_date: finalReleaseDate
+                    category: category || null
                 });
             }
 
@@ -123,6 +80,14 @@ const createExpense = async (req, res) => {
             return res.status(201).json({
                 message: "Expense exceeds your balance — excess registered as debt",
                 debt,
+                cycle_info: {
+                    cycle_start_date: activeMonth.cycle_start_date,
+                    cycle_end_date: activeMonth.cycle_end_date,
+                    is_next_cycle: activeMonth.isNextCycle,
+                    notice: activeMonth.isNextCycle
+                        ? `Your current cycle is locked. This expense has been added to your next cycle starting ${activeMonth.cycle_start_date}`
+                        : null
+                },
                 month_summary: {
                     total_income: updatedMonth.total_income,
                     total_expense: updatedMonth.total_expense,
@@ -138,8 +103,7 @@ const createExpense = async (req, res) => {
             monthId: activeMonth.id,
             expense_name,
             amount,
-            category: category || null,
-            release_date: finalReleaseDate
+            category: category || null
         });
 
         const updatedMonth = await recalculateMonthTotals(activeMonth.id);
@@ -147,14 +111,6 @@ const createExpense = async (req, res) => {
         res.status(201).json({
             message: "Expense created successfully",
             expense,
-            release_info: {
-                release_date: finalReleaseDate,
-                is_released: false,
-                // warn user if release is today + 3 (default)
-                notice: !release_date
-                    ? `This expense will be released on ${finalReleaseDate} (${bufferDays}-day default)`
-                    : null
-            },
             month_summary: {
                 total_income: updatedMonth.total_income,
                 total_expense: updatedMonth.total_expense,
@@ -178,10 +134,6 @@ const getAllExpenses = async (req, res) => {
         const expenses = await Expense.findByUserId(userId);
         const activeMonth = await getOrCreateActiveMonth(userId);
 
-        // separate released and unreleased for clarity
-        const released = expenses.filter(e => e.is_released);
-        const unreleased = expenses.filter(e => !e.is_released);
-
         res.status(200).json({
             message: "Expenses fetched successfully",
             count: expenses.length,
@@ -191,10 +143,7 @@ const getAllExpenses = async (req, res) => {
                 total_expense: activeMonth.total_expense,
                 balance: activeMonth.balance
             },
-            expenses: {
-                unreleased,  // still editable
-                released     // locked
-            }
+            expenses
         });
 
     } catch (error) {
@@ -219,14 +168,6 @@ const updateExpense = async (req, res) => {
         const expense = await Expense.findById(id);
         if (!expense) {
             return res.status(404).json({ message: "Expense not found" });
-        }
-
-        // block if released
-        if (expense.is_released) {
-            return res.status(403).json({
-                message: "Cannot edit expense — it has already been released",
-                released_on: expense.release_date
-            });
         }
 
         // block if cycle is locked
@@ -268,14 +209,6 @@ const deleteExpense = async (req, res) => {
         const expense = await Expense.findById(id);
         if (!expense) {
             return res.status(404).json({ message: "Expense not found" });
-        }
-
-        // block if released
-        if (expense.is_released) {
-            return res.status(403).json({
-                message: "Cannot delete expense — it has already been released",
-                released_on: expense.release_date
-            });
         }
 
         // block if cycle is locked

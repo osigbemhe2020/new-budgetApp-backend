@@ -20,8 +20,8 @@ class Savings {
         return rows;
     }
 
-    static async findByMonthId(monthId) {
-        const [rows] = await pool.execute(
+    static async findByMonthId(monthId, executor = pool) {
+        const [rows] = await executor.execute(
             'SELECT * FROM savings WHERE monthId = ?',
             [monthId]
         );

@@ -5,6 +5,7 @@ const Savings = require('../models/savings.model');
 const Debt = require('../models/debts.model');
 const Expense = require('../models/expense.model');
 const GeneralSettings = require('../models/general-settings.model');
+const pool = require('../config/db');
 const { getOrCreateActiveMonth } = require('../services/month.service');
 const { calculateCycle, isCycleLocked } = require('../helpers/cycleCalculator');
 
@@ -24,60 +25,84 @@ const createIncome = async (req, res) => {
             return res.status(400).json({ message: "Amount must be greater than 0" });
         }
 
-        // get user general settings
-        const settings = await GeneralSettings.findByUserId(UserID);
+        const connection = await pool.getConnection();
+        let transactionStarted = false;
+        let activeMonth;
+        let income;
+        let updatedMonth;
 
-        // check if this is the user's first income (cycle_start_day not set yet)
-        const isFirstIncome = settings.cycle_start_day === null;
+        try {
+            await connection.beginTransaction();
+            transactionStarted = true;
 
-        if (isFirstIncome) {
-            // set cycle_start_day to today's date
-            const today = new Date();
-            const cycle_start_day = today.getDate();
-
-            console.log(`First income — setting cycle_start_day to ${cycle_start_day}`);
-
-            // update general settings with new cycle_start_day
-            await GeneralSettings.updateCycleStartDay(UserID, cycle_start_day);
-
-            // recalculate cycle with new cycle_start_day
-            const newCycle = calculateCycle(cycle_start_day, today);
-
-            // update the existing month row with correct cycle dates
-            const existingMonth = await Month.findByCycle(
-                UserID,
-                `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`
-            );
-
-            if (existingMonth) {
-                await Month.updateCycleEndDate(existingMonth.id, newCycle.cycle_end_date);
-                // also update cycle_start_date
-                await Month.updateCycleStartDate(existingMonth.id, newCycle.cycle_start_date);
+            // Serialize income/month initialization for this user.
+            const settings = await GeneralSettings.findByUserId(UserID, connection, true);
+            if (!settings) {
+                throw new Error(`General settings not found for user ${UserID}`);
             }
-        }
 
-        // get or create active month
-        const activeMonth = await getOrCreateActiveMonth(UserID);
+            if (settings.cycle_start_day === null) {
+                const today = new Date();
+                const cycle_start_day = today.getDate();
+                const newCycle = calculateCycle(cycle_start_day, today);
+
+                await GeneralSettings.updateCycleStartDaySilent(UserID, cycle_start_day, connection);
+
+                // Reuse the month covering the new cycle, or retarget the original
+                // signup month when no current month row exists yet.
+                const overlappingMonths = await Month.findOverlappingCycle(
+                    UserID,
+                    newCycle.cycle_start_date,
+                    newCycle.cycle_end_date,
+                    connection
+                );
+                if (overlappingMonths.length > 1) {
+                    throw new Error(`Overlapping month records found for user ${UserID}`);
+                }
+
+                const provisionalMonth = overlappingMonths[0] ||
+                    await Month.findFirstByUserId(UserID, connection);
+                if (provisionalMonth) {
+                    await Month.updateCycle(provisionalMonth.id, {
+                        year: newCycle.record_year,
+                        month: newCycle.record_month,
+                        cycle_start_date: newCycle.cycle_start_date,
+                        cycle_end_date: newCycle.cycle_end_date
+                    }, connection);
+                }
+            }
+
+            activeMonth = await getOrCreateActiveMonth(UserID, connection);
+
+            const date = new Date().toISOString().slice(0, 19).replace('T', ' ');
+            income = await Income.create({
+                UserID,
+                monthId: activeMonth.id,
+                name,
+                amount,
+                date
+            }, connection);
+
+            updatedMonth = await recalculateMonthTotals(activeMonth.id, UserID, connection);
+            await connection.commit();
+            transactionStarted = false;
+        } catch (error) {
+            if (transactionStarted) {
+                try {
+                    await connection.rollback();
+                } catch (rollbackError) {
+                    console.error('ERROR rolling back income transaction:', rollbackError);
+                }
+            }
+            throw error;
+        } finally {
+            connection.release();
+        }
 
         // notify user if income is going to next cycle
         if (activeMonth.isNextCycle) {
             console.log(`Income going to next cycle — month id: ${activeMonth.id}`);
         }
-
-        // format date for MySQL
-        const date = new Date().toISOString().slice(0, 19).replace('T', ' ');
-
-        // create income
-        const income = await Income.create({
-            UserID,
-            monthId: activeMonth.id,
-            name,
-            amount,
-            date
-        });
-
-        // recalculate month totals
-        const updatedMonth = await recalculateMonthTotals(activeMonth.id, UserID);
 
         res.status(201).json({
             message: "Income added successfully",
@@ -246,22 +271,22 @@ const updateIncome = async (req, res) => {
 // real Debt rows, which would have desynced debt_cost (and balance) from
 // the expenses controller's version the moment a real debt existed.
 // -----------------------------------------------
-const recalculateMonthTotals = async (monthId, userId) => {
+const recalculateMonthTotals = async (monthId, userId, executor = pool) => {
 
     // get all incomes for this month
-    const incomes = await Income.findByMonthId(monthId);
+    const incomes = await Income.findByMonthId(monthId, executor);
     const total_income = incomes.reduce((sum, inc) => sum + Number(inc.amount), 0);
 
     // get all expenses for this month — same source of truth expenses.controller.js uses
-    const expenses = await Expense.findByMonthId(monthId);
+    const expenses = await Expense.findByMonthId(monthId, executor);
     const total_expense = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
 
     // get all real debts for this month, not a derived guess from balance
-    const debts = await Debt.findByMonthId(monthId);
+    const debts = await Debt.findByMonthId(monthId, executor);
     const debt_cost = debts.reduce((sum, d) => sum + Number(d.debt_amount), 0);
 
     // pull forward whatever carried over from the previous cycle
-    const currentMonth = await Month.findById(monthId);
+    const currentMonth = await Month.findById(monthId, executor);
     const balance_brought_forward = Number(currentMonth.balance_brought_forward) || 0;
 
     // balance = income - expenses - debts + carried-forward surplus
@@ -275,7 +300,7 @@ const recalculateMonthTotals = async (monthId, userId) => {
         debt_cost,
         balance,
         balance_brought_forward
-    });
+    }, executor);
 
     return { total_income, total_expense, balance, money_saved, debt_cost, balance_brought_forward };
 };

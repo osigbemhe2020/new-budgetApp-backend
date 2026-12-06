@@ -3,11 +3,11 @@ const pool = require('../config/db');
 
 class Expense {
 
-    static async create({ userId, monthId, expense_name, amount, category, release_date }) {
+    static async create({ userId, monthId, expense_name, amount, category }) {
         const [result] = await pool.execute(
-            `INSERT INTO expenses (userId, monthId, expense_name, amount, category, release_date)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [userId, monthId, expense_name, amount, category || null, release_date]
+            `INSERT INTO expenses (userId, monthId, expense_name, amount, category)
+             VALUES (?, ?, ?, ?, ?)`,
+            [userId, monthId, expense_name, amount, category || null]
         );
         return {
             id: result.insertId,
@@ -15,9 +15,7 @@ class Expense {
             monthId,
             expense_name,
             amount,
-            category: category || null,
-            release_date,
-            is_released: false
+            category: category || null
         };
     }
 
@@ -37,8 +35,8 @@ class Expense {
         return rows;
     }
 
-    static async findByMonthId(monthId) {
-        const [rows] = await pool.execute(
+    static async findByMonthId(monthId, executor = pool) {
+        const [rows] = await executor.execute(
             'SELECT * FROM expenses WHERE monthId = ?',
             [monthId]
         );
@@ -61,26 +59,6 @@ class Expense {
         return result.affectedRows > 0;
     }
 
-    // called by daily cron job — flips is_released on all due expenses
-    static async releaseExpiredExpenses() {
-        const today = new Date().toISOString().slice(0, 10);
-        const [result] = await pool.execute(
-            `UPDATE expenses 
-             SET is_released = true 
-             WHERE release_date <= ? AND is_released = false`,
-            [today]
-        );
-        return result.affectedRows; // returns how many were released
-    }
-
-    // find all unreleased expenses for a month
-    static async findUnreleasedByMonthId(monthId) {
-        const [rows] = await pool.execute(
-            'SELECT * FROM expenses WHERE monthId = ? AND is_released = false',
-            [monthId]
-        );
-        return rows;
-    }
 }
 
 module.exports = Expense;

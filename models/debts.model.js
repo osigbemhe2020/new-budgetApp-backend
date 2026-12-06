@@ -67,8 +67,8 @@ static async create({ userId, monthId, debt_amount, interest_rate = 15 }) {
     }));
     }
 
-    static async findByMonthId(monthId) {
-        const [rows] = await pool.execute(
+    static async findByMonthId(monthId, executor = pool) {
+        const [rows] = await executor.execute(
             'SELECT * FROM debts WHERE monthId = ?',
             [monthId]
         );

@@ -8,8 +8,8 @@ class Income {
   }
   
   // Create a new income
-  static async create({ UserID, name, amount, date, monthId }) {
-    const [result] = await pool.execute(
+  static async create({ UserID, name, amount, date, monthId }, executor = pool) {
+    const [result] = await executor.execute(
       'INSERT INTO income_sources (userId, source_name, amount, created_at, monthId) VALUES (?, ?, ?, ?, ?)',
       [UserID, name, amount, date, monthId]
     );
@@ -25,8 +25,8 @@ class Income {
 }
 
   // Find income by monthId
-  static async findByMonthId(monthId) {
-    const [rows] = await pool.execute(
+  static async findByMonthId(monthId, executor = pool) {
+    const [rows] = await executor.execute(
       'SELECT * FROM income_sources WHERE monthId = ?',
       [monthId]
     );

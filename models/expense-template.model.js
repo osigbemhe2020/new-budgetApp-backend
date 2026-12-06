@@ -3,11 +3,11 @@ const pool = require('../config/db');
 
 class ExpenseTemplate {
 
-    static async create({ userId, template_name, default_amount, category, is_recurring, recurring_day, release_date, is_basket, parent_basket_id }) {
+    static async create({ userId, template_name, default_amount, category, is_recurring, recurring_day, release_date, is_basket, parent_basket_id, is_released }) {
         const [result] = await pool.execute(
             `INSERT INTO expense_templates 
-         (userId, template_name, default_amount, category, is_recurring, recurring_day, release_date, is_basket, parent_basket_id, last_amount)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (userId, template_name, default_amount, category, is_recurring, recurring_day, release_date, is_basket, parent_basket_id, last_amount, is_released)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 userId,
                 template_name,
@@ -18,7 +18,8 @@ class ExpenseTemplate {
                 release_date || null,
                 is_basket || false,
                 parent_basket_id || null,
-                default_amount || null   // ✅ last_amount also null for baskets
+                default_amount || null,   // ✅ last_amount also null for baskets
+                is_released || 0
             ]
         );
         return {
@@ -32,7 +33,8 @@ class ExpenseTemplate {
             release_date: release_date || null,
             is_basket: is_basket || false,
             parent_basket_id: parent_basket_id || null,
-            last_amount: default_amount || null
+            last_amount: default_amount || null,
+            is_released: is_released || 0
         };
     }
     static async findById(id) {
@@ -62,12 +64,20 @@ class ExpenseTemplate {
         return rows;
     }
 
-    static async update(id, { template_name, default_amount, category, release_date }) {
+    static async update(id, { template_name, default_amount, category, release_date, is_released }) {
         const [result] = await pool.execute(
             `UPDATE expense_templates 
-             SET template_name = ?, default_amount = ?, category = ?, release_date = ?
+             SET template_name = ?, default_amount = ?, category = ?, release_date = ?, is_released = ?
              WHERE id = ?`,
-            [template_name, default_amount, category, release_date, id]
+            [template_name, default_amount, category, release_date, is_released, id]
+        );
+        return result.affectedRows > 0;
+    }
+
+    static async markAsReleased(id) {
+        const [result] = await pool.execute(
+            'UPDATE expense_templates SET is_released = 1 WHERE id = ?',
+            [id]
         );
         return result.affectedRows > 0;
     }
