@@ -1,7 +1,6 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const User = require('../models/user.model');
-const Month = require('../models/month.model');
 const GeneralSettings = require('../models/general-settings.model');
 
 
@@ -160,19 +159,6 @@ static async register(userData) {
         // ✅ create general settings row with defaults
         // cycle_start_day is null until user adds their first income
         await GeneralSettings.create(newUser.UserID);
-
-        // ✅ create first month with default cycle (day 1 until first income sets it)
-        const now = new Date();
-        const { calculateCycle } = require('../helpers/cycleCalculator');
-        const cycle = calculateCycle(1, now); // default cycle_start_day = 1
-
-        await Month.create({
-            userId: newUser.UserID,
-            year: cycle.record_year,
-            month: cycle.record_month,
-            cycle_start_date: cycle.cycle_start_date,
-            cycle_end_date: cycle.cycle_end_date
-        });
 
         // generate token
         const token = this.generateToken({

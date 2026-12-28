@@ -97,6 +97,16 @@ class Month {
     return result.affectedRows > 0;
 }
 
+    static async updateCycleDetails(id, { year, month, cycle_start_date, cycle_end_date }) {
+        const [result] = await pool.execute(
+            `UPDATE months
+             SET year = ?, month = ?, cycle_start_date = ?, cycle_end_date = ?
+             WHERE id = ?`,
+            [year, month, cycle_start_date, cycle_end_date, id]
+        );
+        return result.affectedRows > 0;
+    }
+
     // delete month
     static async delete(id) {
         const [result] = await pool.execute(

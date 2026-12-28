@@ -80,7 +80,9 @@ const getOrCreateActiveMonth = async (userId) => {
     const now = new Date();
 
     const settings = await GeneralSettings.findByUserId(userId);
-    const cycle_start_day = settings?.cycle_start_day || 1;
+    if (!settings || settings.cycle_start_day == null) return null;
+
+    const cycle_start_day = settings.cycle_start_day;
 
     const cycle = calculateCycle(cycle_start_day, now);
     console.log('cycle calculated:', cycle);
@@ -154,11 +156,39 @@ const getOrCreateActiveMonth = async (userId) => {
 const updateActiveCycle = async (userId, new_cycle_start_day) => {
     const now = new Date();
     const settings = await GeneralSettings.findByUserId(userId);
-    const old_cycle_start_day = settings.cycle_start_day;
+    if (!settings) throw new Error('Settings not found');
 
     // calculate what the new cycle end date should be
     // new cycle starts on new_cycle_start_day next occurrence
     const newCycle = calculateCycle(new_cycle_start_day, now);
+
+    if (settings.cycle_start_day == null) {
+        // Existing accounts may have a legacy day-1 placeholder month.
+        const defaultCycle = calculateCycle(1, now);
+        const provisionalMonth = await Month.findByCycle(userId, defaultCycle.cycle_start_date);
+
+        if (provisionalMonth) {
+            await Month.updateCycleDetails(provisionalMonth.id, {
+                year: newCycle.record_year,
+                month: newCycle.record_month,
+                cycle_start_date: newCycle.cycle_start_date,
+                cycle_end_date: newCycle.cycle_end_date
+            });
+        } else {
+            await Month.create({
+                userId,
+                year: newCycle.record_year,
+                month: newCycle.record_month,
+                cycle_start_date: newCycle.cycle_start_date,
+                cycle_end_date: newCycle.cycle_end_date
+            });
+        }
+
+        await GeneralSettings.updateCycleStartDaySilent(userId, new_cycle_start_day);
+        return;
+    }
+
+    const old_cycle_start_day = settings.cycle_start_day;
 
     // find current active month
     const old_cycle = calculateCycle(old_cycle_start_day, now);
@@ -178,4 +208,4 @@ const updateActiveCycle = async (userId, new_cycle_start_day) => {
     await GeneralSettings.updateCycleStartDay(userId, new_cycle_start_day);
 };
 
-module.exports = { getOrCreateActiveMonth, updateActiveCycle };
+module.exports = { getOrCreateActiveMonth, updateActiveCycle, formatDate };

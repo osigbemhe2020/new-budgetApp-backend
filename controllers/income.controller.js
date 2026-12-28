@@ -37,22 +37,25 @@ const createIncome = async (req, res) => {
 
             console.log(`First income — setting cycle_start_day to ${cycle_start_day}`);
 
-            // update general settings with new cycle_start_day
-            await GeneralSettings.updateCycleStartDay(UserID, cycle_start_day);
+            // First income initializes the cycle without consuming a cycle-change allowance.
+            await GeneralSettings.updateCycleStartDaySilent(UserID, cycle_start_day);
 
             // recalculate cycle with new cycle_start_day
             const newCycle = calculateCycle(cycle_start_day, today);
 
-            // update the existing month row with correct cycle dates
+            // Update a legacy signup placeholder if one exists.
             const existingMonth = await Month.findByCycle(
                 UserID,
                 `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`
             );
 
             if (existingMonth) {
-                await Month.updateCycleEndDate(existingMonth.id, newCycle.cycle_end_date);
-                // also update cycle_start_date
-                await Month.updateCycleStartDate(existingMonth.id, newCycle.cycle_start_date);
+                await Month.updateCycleDetails(existingMonth.id, {
+                    year: newCycle.record_year,
+                    month: newCycle.record_month,
+                    cycle_start_date: newCycle.cycle_start_date,
+                    cycle_end_date: newCycle.cycle_end_date
+                });
             }
         }
 
