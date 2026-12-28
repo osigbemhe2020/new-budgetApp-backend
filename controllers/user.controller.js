@@ -1,7 +1,7 @@
 // controllers/user.controller.js
 const GeneralSettings = require('../models/general-settings.model');
-const SavingsSettings = require('../models/savingsSettings.model');
-const CreditScore = require('../models/creditScore.model');
+const SavingsSettings = require('../models/savings-settings.model');
+const CreditScore = require('../models/credit-score.model');
 const { getOrCreateActiveMonth } = require('../services/month.service');
 const { countActiveCycles } = require('../helpers/cycleUtils');
 const pool = require('../config/db');
@@ -12,7 +12,7 @@ const getMe = async (req, res) => {
 
         // get user info
         const [userRows] = await pool.execute(
-            'SELECT userId, username, email, created_at FROM user_info WHERE userId = ?',
+            'SELECT UserID, FullName, Email, created_at FROM user_info WHERE UserID = ?',
             [userId]
         );
         const user = userRows[0];
@@ -43,30 +43,29 @@ const getMe = async (req, res) => {
         const current_interest_rate = latestScore?.interest_rate || 15.00;
 
         // check if cycle is locked
-        const [savingsRows] = await pool.execute(
-            'SELECT * FROM savings WHERE monthId = ?',
-            [activeMonth.id]
-        );
+        const savingsRows = activeMonth
+            ? (await pool.execute('SELECT * FROM savings WHERE monthId = ?', [activeMonth.id]))[0]
+            : [];
         const cycleLocked = savingsRows.length > 0;
 
         res.status(200).json({
             message: "User profile fetched successfully",
             user: {
-                userId: user.userId,
-                username: user.username,
-                email: user.email,
-                created_at: user.created_at
+                id: user.UserID,
+                name: user.FullName,
+                email: user.Email,
+                member_since: user.created_at
             },
             current_cycle: {
-                cycle_start_date: activeMonth.cycle_start_date,
-                cycle_end_date: activeMonth.cycle_end_date,
+                cycle_start_date: activeMonth?.cycle_start_date ?? null,
+                cycle_end_date: activeMonth?.cycle_end_date ?? null,
                 is_locked: cycleLocked,
-                is_next_cycle: activeMonth.isNextCycle,
-                total_income: activeMonth.total_income,
-                total_expense: activeMonth.total_expense,
-                balance: activeMonth.balance,
-                balance_brought_forward: activeMonth.balance_brought_forward,
-                debt_cost: activeMonth.debt_cost,
+                is_next_cycle: activeMonth?.isNextCycle ?? false,
+                total_income: activeMonth?.total_income ?? 0,
+                total_expense: activeMonth?.total_expense ?? 0,
+                balance: activeMonth?.balance ?? 0,
+                balance_brought_forward: activeMonth?.balance_brought_forward ?? 0,
+                debt_cost: activeMonth?.debt_cost ?? 0,
                 projected_savings
             },
             financial_standing: {

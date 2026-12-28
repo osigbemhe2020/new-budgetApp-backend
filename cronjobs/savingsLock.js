@@ -24,6 +24,7 @@ const startRecurringExpenseJob = () => {
                 try {
                     // get active month for this user
                     const activeMonth = await getOrCreateActiveMonth(template.userId);
+                    if (!activeMonth) continue;
 
                     // calculate which day of the cycle we are on today
                     const cycleStart = new Date(activeMonth.cycle_start_date);
@@ -45,13 +46,21 @@ const startRecurringExpenseJob = () => {
                         continue;
                     }
 
-                    // create the expense from the template (no release_date — expenses are past events)
+                    // calculate default release_date for this auto-created expense
+                    const { calculateDefaultReleaseDate } = require('../helpers/releaseDateHelper');
+                    const settings = await GeneralSettings.findByUserId(template.userId);
+                    const bufferDays = settings?.expense_release_buffer_days || 3;
+                    const release_date = calculateDefaultReleaseDate(bufferDays, activeMonth.cycle_end_date)
+                        || activeMonth.cycle_end_date; // fallback to cycle end if buffer doesn't fit
+
+                    // create the expense from the template
                     await Expense.create({
                         userId: template.userId,
                         monthId: activeMonth.id,
                         expense_name: template.template_name,
                         amount: template.last_amount || template.default_amount,
-                        category: template.category
+                        category: template.category,
+                        release_date
                     });
 
                     console.log(`✅ Auto-created recurring expense "${template.template_name}" for user ${template.userId}`);
@@ -148,6 +157,17 @@ const startSavingsUnlockJob = () => {
     });
 };
 
+const startExpenseReleaseJob = () => {
+    cron.schedule('0 0 0 * * *', async () => {
+        console.log('🔓 Expense release cron job fired:', new Date().toISOString());
+        try {
+            const released = await Expense.releaseExpiredExpenses();
+            console.log(`✅ Released ${released} expense(s)`);
+        } catch (error) {
+            console.error('❌ Expense release cron job failed:', error);
+        }
+    });
+};
 // resets cycle_changes_this_month for all users
 // runs on the 1st of every month at midnight
 const startMonthlyResetJob = () => {
@@ -181,61 +201,9 @@ const startYearlyResetJob = () => {
         }
     });
 };
-// runs every day at midnight to release templates whose release_date has arrived
-const startTemplateReleaseJob = () => {
-    cron.schedule('0 0 0 * * *', async () => {
-        console.log('📋 Template release cron job fired:', new Date().toISOString());
-        try {
-            const today = new Date().toISOString().slice(0, 10);
-
-            // find all templates whose release_date is today or earlier and not yet released
-            const [templates] = await pool.execute(
-                'SELECT * FROM expense_templates WHERE release_date <= ? AND is_released = 0',
-                [today]
-            );
-
-            for (const template of templates) {
-                try {
-                    // get active month for this user
-                    const activeMonth = await getOrCreateActiveMonth(template.userId);
-
-                    // check if cycle is locked — skip if so
-                    const existingSavings = await Savings.findByMonthId(activeMonth.id);
-                    if (existingSavings.length > 0) {
-                        console.log(`Cycle locked for user ${template.userId} — skipping template release`);
-                        continue;
-                    }
-
-                    // create the expense from the template
-                    await Expense.create({
-                        userId: template.userId,
-                        monthId: activeMonth.id,
-                        expense_name: template.template_name,
-                        amount: template.last_amount || template.default_amount,
-                        category: template.category
-                    });
-
-                    // mark template as released so it doesn't fire again
-                    await ExpenseTemplate.markAsReleased(template.id);
-
-                    console.log(`✅ Released template "${template.template_name}" for user ${template.userId}`);
-
-                } catch (templateError) {
-                    console.error(`❌ Failed template release for template ${template.id}:`, templateError);
-                }
-            }
-
-            console.log('✅ Template release cron job completed');
-
-        } catch (error) {
-            console.error('❌ Template release cron job failed:', error);
-        }
-    });
-};
-
 module.exports = { startSavingsLockJob,
                 startRecurringExpenseJob, 
                 startSavingsUnlockJob, 
-                startTemplateReleaseJob,
+                startExpenseReleaseJob, 
                 startMonthlyResetJob, 
                 startYearlyResetJob };

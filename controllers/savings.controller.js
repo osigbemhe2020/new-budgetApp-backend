@@ -113,7 +113,9 @@ const updateSavingsSettings = async (req, res) => {
         const activeMonth = await getOrCreateActiveMonth(userId);
 
         // check if cycle is already locked (savings row exists)
-        const existingSavings = await Savings.findByMonthId(activeMonth.id);
+        const existingSavings = activeMonth
+            ? await Savings.findByMonthId(activeMonth.id)
+            : [];
         const isCycleLocked = existingSavings.length > 0;
 
         // calculate projected savings only if cycle is still open
@@ -122,13 +124,16 @@ const updateSavingsSettings = async (req, res) => {
             : 0;
 
         // figure out effective month name for the notice
-        const cycleEndDate = new Date(activeMonth.cycle_end_date);
-        const nextCycleStart = new Date(cycleEndDate);
-        nextCycleStart.setDate(nextCycleStart.getDate() + 1);
-        const effectiveMonthName = nextCycleStart.toLocaleString('default', {
-            month: 'long',
-            year: 'numeric'
-        });
+        let effectiveMonthName = null;
+        if (activeMonth) {
+            const cycleEndDate = new Date(activeMonth.cycle_end_date);
+            const nextCycleStart = new Date(cycleEndDate);
+            nextCycleStart.setDate(nextCycleStart.getDate() + 1);
+            effectiveMonthName = nextCycleStart.toLocaleString('default', {
+                month: 'long',
+                year: 'numeric'
+            });
+        }
 
         res.status(200).json({
             message: "Savings settings updated successfully",
@@ -139,9 +144,11 @@ const updateSavingsSettings = async (req, res) => {
             },
             projected_savings: Number(projected_savings),
             // ✅ use cycle_end_date instead of hardcoded 28th
-            notice: isCycleLocked
-                ? `Current cycle is locked. Changes will take effect from ${effectiveMonthName}.`
-                : `Changes take effect immediately. Current cycle ends: ${formatDate(activeMonth.cycle_end_date)}`
+            notice: !activeMonth
+                ? "Changes take effect when your first cycle starts."
+                : isCycleLocked
+                    ? `Current cycle is locked. Changes will take effect from ${effectiveMonthName}.`
+                    : `Changes take effect immediately. Current cycle ends: ${formatDate(activeMonth.cycle_end_date)}`
         });
 
     } catch (error) {
@@ -171,7 +178,9 @@ const getSavingsSettings = async (req, res) => {
             : 0;
 
         // ✅ check if cycle is locked via savings row not hardcoded day
-        const existingSavings = await Savings.findByMonthId(activeMonth.id);
+        const existingSavings = activeMonth
+            ? await Savings.findByMonthId(activeMonth.id)
+            : [];
         const isCycleLocked = existingSavings.length > 0;
 
         // calculate unlock date from cycle_end_date + lock_duration_months
@@ -191,8 +200,8 @@ const getSavingsSettings = async (req, res) => {
             current_cycle_summary: {
                 total_income: activeMonth ? activeMonth.total_income : 0,
                 projected_savings: Number(projected_savings),
-                cycle_start_date: activeMonth.cycle_start_date,
-                cycle_end_date: activeMonth.cycle_end_date,
+                cycle_start_date: activeMonth?.cycle_start_date || null,
+                cycle_end_date: activeMonth?.cycle_end_date || null,
                 // ✅ locked = savings row exists not date >= 28
                 is_locked: isCycleLocked,
                 unlock_date: isCycleLocked
@@ -231,11 +240,13 @@ const getAllSavings = async (req, res) => {
             count: savings.length,
             // current cycle summary
             current_cycle: {
-                cycle_start_date: activeMonth.cycle_start_date,
-                cycle_end_date: activeMonth.cycle_end_date,
-                total_income: activeMonth.total_income,
+                cycle_start_date: activeMonth?.cycle_start_date || null,
+                cycle_end_date: activeMonth?.cycle_end_date || null,
+                total_income: activeMonth?.total_income || 0,
                 projected_savings: Number(projected_savings),
-                is_locked: savings.some(s => s.monthId === activeMonth.id)
+                is_locked: activeMonth
+                    ? savings.some(s => s.monthId === activeMonth.id)
+                    : false
             },
             // full savings history
             savings
@@ -350,6 +361,11 @@ const lockSavings = async (req, res) => {
 
         // Get active month
         const activeMonth = await getOrCreateActiveMonth(userId);
+        if (!activeMonth) {
+            return res.status(409).json({
+                message: "Set a cycle start day or add your first income before locking savings."
+            });
+        }
 
         // Check if already locked this cycle
         const existingSavings = await Savings.findByMonthId(activeMonth.id);

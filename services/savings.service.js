@@ -101,6 +101,11 @@ const lockSavings = async (req, res) => {
 
         // get current active month
         const activeMonth = await getOrCreateActiveMonth(userId);
+        if (!activeMonth) {
+            return res.status(409).json({
+                message: "Set a cycle start day or add your first income before locking savings."
+            });
+        }
 
         // only allow manual lock on or after cycle_end_date
         const today = new Date();

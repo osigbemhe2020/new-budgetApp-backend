@@ -74,6 +74,11 @@ const adjustPrice = async (req, res) => {
 
         // get active month for monthId
         const activeMonth = await getOrCreateActiveMonth(userId);
+        if (!activeMonth) {
+            return res.status(409).json({
+                message: "Set a cycle start day or add your first income before adjusting prices."
+            });
+        }
 
         // log to price_history
         await PriceHistory.create({

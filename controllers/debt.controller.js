@@ -114,6 +114,11 @@ const createDebt = async (req, res) => {
         }
 
         const activeMonth = await getOrCreateActiveMonth(userId);
+        if (!activeMonth) {
+            return res.status(409).json({
+                message: "Set a cycle start day or add your first income before creating debt."
+            });
+        }
 
         // ✅ get dynamic interest rate from credit score
         const interest_rate = await getCurrentInterestRate(userId);
@@ -226,6 +231,11 @@ const makePayment = async (req, res) => {
 
         // add monthly_interest as an expense for this cycle
         const activeMonth = await getOrCreateActiveMonth(userId);
+        if (!activeMonth) {
+            return res.status(409).json({
+                message: "Set a cycle start day or add your first income before recording a debt payment."
+            });
+        }
         await Expense.create({
             userId,
             monthId: activeMonth.id,
