@@ -1,13 +1,13 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const AppError = require('../utils/app-error');
 const User = require('../models/user.model');
-const Month = require('../models/month.model');
 const GeneralSettings = require('../models/general-settings.model');
 
 
 class AuthService {
     // Generate JWT token
-    static generateToken(payload, expiresIn = '7d') {
+    static generateToken(payload, expiresIn = '1d') {
         return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn });
     }
 
@@ -30,8 +30,8 @@ class AuthService {
     static generateResetToken(user) {
         return jwt.sign(
             { 
-                id: user.UserID, 
-                email: user.Email,
+                id: user.userId,
+                email: user.email,
                 type: 'password_reset'
             },
             process.env.JWT_SECRET,
@@ -50,98 +50,17 @@ class AuthService {
         return { isValid: true };
     }
 
-    // User registration service
-    // static async register(userData) {
-    //     try {
-    //         const email = userData.Email || userData.email;
-    //         const name = userData.FullName || userData.fullName || userData.name || userData.username;
-    //         const password = userData.password || userData.Password;
-
-    //         if (!email) {
-    //             throw new Error("Email is required");
-    //         }
-
-    //         if (!name) {
-    //             throw new Error("Name is required");
-    //         }
-
-    //         if (!password) {
-    //             throw new Error("Password is required");
-    //         }
-
-    //         // Check if user already exists
-    //         const existingUser = await User.findByEmail(email);
-    //         if (existingUser) {
-    //             throw new Error("User already exists");
-    //         }
-
-    //         // Validate password
-    //         const passwordValidation = this.validatePassword(password);
-    //         if (!passwordValidation.isValid) {
-    //             throw new Error(passwordValidation.message);
-    //         }
-
-    //         // Hash password
-    //         const hashedPassword = this.hashPassword(password);
-
-    //         // Create user
-    //         const newUser = await User.create({
-    //             name,
-    //             email,
-    //             password: hashedPassword
-    //         });
-
-    //         const now = new Date();
-    //         let monthMessage = null;
-
-    //         try {
-    //             const activeMonth = await Month.create({
-    //                 userId: newUser.UserID,
-    //                 year: now.getFullYear(),
-    //                 month: now.getMonth() + 1 // getMonth() is 0-indexed so June = 5, +1 makes it 6
-    //             });
-
-    //             monthMessage = activeMonth ? "Active month created" : "Failed to create active month";
-    //         } catch (monthError) {
-    //             monthMessage = `Failed to create active month: ${monthError.message}`;
-    //             console.error('Active month creation error:', monthError);
-    //         }
-
-    //         // Generate token
-    //         const token = this.generateToken({
-    //             id: newUser.UserID,
-    //             email: newUser.Email
-    //         });
-
-    //         return {
-    //             user: {
-    //                 UserID: newUser.UserID,
-    //                 FullName: newUser.FullName,
-    //                 Email: newUser.Email
-    //             },
-    //             token,
-    //             monthMessage
-    //         };
-
-    //     } catch (error) {
-    //         throw error;
-    //     }
-    // }
-   
-
 static async register(userData) {
     try {
-        const email = userData.Email || userData.email;
-        const name = userData.FullName || userData.fullName || userData.name || userData.username;
-        const password = userData.password || userData.Password;
+        const { email, username, password } = userData;
 
-        if (!email) throw new Error("Email is required");
-        if (!name) throw new Error("Name is required");
-        if (!password) throw new Error("Password is required");
+        if (!username) throw new AppError('Username is required', 400, 'username');
+        if (!email) throw new AppError('Email is required', 400, 'email');
+        if (!password) throw new AppError('Password is required', 400, 'password');
 
         // check if user already exists
         const existingUser = await User.findByEmail(email);
-        if (existingUser) throw new Error("User already exists");
+        if (existingUser) throw new AppError('User already exists', 400);
 
         // validate password
         const passwordValidation = this.validatePassword(password);
@@ -152,26 +71,26 @@ static async register(userData) {
 
         // create user
         const newUser = await User.create({
-            name,
+            username,
             email,
-            password: hashedPassword
+            passwordHash: hashedPassword
         });
 
         // ✅ create general settings row with defaults
         // cycle_start_day is null until user adds their first income
-        await GeneralSettings.create(newUser.UserID);
+        await GeneralSettings.create(newUser.userId);
 
         // generate token
         const token = this.generateToken({
-            id: newUser.UserID,
-            email: newUser.Email
+            id: newUser.userId,
+            email: newUser.email
         });
 
         return {
             user: {
-                UserID: newUser.UserID,
-                FullName: newUser.FullName,
-                Email: newUser.Email
+                userId: newUser.userId,
+                username: newUser.username,
+                email: newUser.email
             },
             token
         };
@@ -198,15 +117,15 @@ static async register(userData) {
 
             // Generate token
             const token = this.generateToken({
-                id: user.UserID, 
-                email: user.Email
+                id: user.userId,
+                email: user.email
             });
 
             return {
                 user: {
-                    UserID: user.UserID,
-                    FullName: user.FullName,
-                    Email: user.Email,
+                    userId: user.userId,
+                    username: user.username,
+                    email: user.email,
                     created_at: user.created_at
                 },
                 token
@@ -310,7 +229,7 @@ static async register(userData) {
             const hashedNewPassword = this.hashPassword(newPassword);
 
             // Update password
-            const passwordUpdated = await User.updatePassword(user.UserID, hashedNewPassword);
+            const passwordUpdated = await User.updatePassword(user.userId, hashedNewPassword);
             if (!passwordUpdated) {
                 throw new Error("Failed to update password");
             }

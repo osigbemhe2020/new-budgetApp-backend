@@ -28,7 +28,7 @@ const signup = async (req, res) => {
         const { email, username, password } = req.body || {};
         const result = await AuthService.register({ email, username, password });
 
-        return res.status(201).json({
+        return res.status(200).json({
             message: 'User added successfully',
             user: result.user,
             token: result.token
